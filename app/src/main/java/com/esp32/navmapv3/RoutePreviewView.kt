@@ -22,6 +22,11 @@ class RoutePreviewView @JvmOverloads constructor(
     private var destPos: LatLon? = null
     private var viaPos: LatLon? = null
 
+    // Vi tri cham xanh dong bo truc tiep voi ESP32 (ca mo phong lan GPS that)
+    private var livePos: LatLon? = null
+    private var liveBearing: Float = 0f
+    private var followLive: Boolean = false
+
     private var centerLat: Double = 21.0412
     private var centerLon: Double = 105.7418
     private var zoom: Int = 14
@@ -64,6 +69,25 @@ class RoutePreviewView @JvmOverloads constructor(
     private val destPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(229, 57, 53) }
     private val viaPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(255, 145, 0) }
 
+    // Cham xanh live giong Google Maps (vong hao quang + vien trang + cham xanh + mui ten huong)
+    private val liveHaloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(70, 26, 115, 232)
+        style = Paint.Style.FILL
+    }
+    private val liveDotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.rgb(26, 115, 232)
+        style = Paint.Style.FILL
+    }
+    private val liveRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        style = Paint.Style.STROKE
+        strokeWidth = 3.5f
+    }
+    private val liveConePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.rgb(26, 115, 232)
+        style = Paint.Style.FILL
+    }
+
     private val hintBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(180, 16, 32, 51) }
     private val hintTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
@@ -75,6 +99,7 @@ class RoutePreviewView @JvmOverloads constructor(
         override fun onDown(e: MotionEvent): Boolean = true
 
         override fun onScroll(e1: MotionEvent?, e2: MotionEvent, dx: Float, dy: Float): Boolean {
+            followLive = false // Nguoi dung tu keo tay thi tam ngung tu bam camera
             val (cx, cy) = GeoMath.latLonToWorldPixel(centerLat, centerLon, zoom)
             val newCenter = GeoMath.worldPixelToLatLon(cx + dx, cy + dy, zoom)
             centerLat = newCenter.lat
@@ -115,7 +140,22 @@ class RoutePreviewView @JvmOverloads constructor(
         this.selectedIndex = selIdx
 
         if (fitCamera) {
+            followLive = false
             fitBounds()
+        }
+        invalidate()
+    }
+
+    fun updateLivePose(pos: LatLon?, bearingDeg: Float, recenter: Boolean = false) {
+        this.livePos = pos
+        this.liveBearing = bearingDeg
+        if (recenter && pos != null) {
+            followLive = true
+            if (zoom < 15) zoom = 16
+        }
+        if (followLive && pos != null) {
+            centerLat = pos.lat
+            centerLon = pos.lon
         }
         invalidate()
     }
@@ -211,14 +251,51 @@ class RoutePreviewView @JvmOverloads constructor(
         }
 
         // Ve cham diem xuat phat, diem trung gian va diem dich
-        drawMarker(canvas, originPos, cx, cy, halfW, halfH, startPaint, 11f)
-        viaPos?.let { drawMarker(canvas, it, cx, cy, halfW, halfH, viaPaint, 11f) }
-        destPos?.let { drawMarker(canvas, it, cx, cy, halfW, halfH, destPaint, 12f) }
+        drawMarker(canvas, originPos, cx, cy, halfW, halfH, startPaint, 10f)
+        viaPos?.let { drawMarker(canvas, it, cx, cy, halfW, halfH, viaPaint, 10f) }
+        destPos?.let { drawMarker(canvas, it, cx, cy, halfW, halfH, destPaint, 11f) }
+
+        // Ve cham xanh live dang chay dong bo voi ESP32
+        livePos?.let { lp ->
+            drawLiveBlueDot(canvas, lp, liveBearing, cx, cy, halfW, halfH)
+        }
 
         if (routes.isEmpty() && destPos == null) {
             canvas.drawRect(0f, height - 48f, width.toFloat(), height.toFloat(), hintBgPaint)
             canvas.drawText("Share diem den tu Google Maps -> Bam TIM TUYEN", width / 2f, height - 16f, hintTextPaint)
         }
+    }
+
+    private fun drawLiveBlueDot(
+        canvas: Canvas,
+        pos: LatLon,
+        bearingDeg: Float,
+        cx: Double,
+        cy: Double,
+        halfW: Float,
+        halfH: Float
+    ) {
+        val (px, py) = GeoMath.latLonToWorldPixel(pos.lat, pos.lon, zoom)
+        val sx = (px - cx).toFloat() + halfW
+        val sy = (py - cy).toFloat() + halfH
+
+        canvas.drawCircle(sx, sy, 22f, liveHaloPaint)
+
+        // Mui ten chi huong di xoay theo bearing
+        canvas.save()
+        canvas.translate(sx, sy)
+        canvas.rotate(bearingDeg)
+        val tip = Path().apply {
+            moveTo(0f, -21f)
+            lineTo(7f, -10f)
+            lineTo(-7f, -10f)
+            close()
+        }
+        canvas.drawPath(tip, liveConePaint)
+        canvas.restore()
+
+        canvas.drawCircle(sx, sy, 10.5f, liveDotPaint)
+        canvas.drawCircle(sx, sy, 10.5f, liveRimPaint)
     }
 
     private fun drawRoutePath(

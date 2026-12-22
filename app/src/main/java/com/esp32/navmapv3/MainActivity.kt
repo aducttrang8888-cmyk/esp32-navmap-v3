@@ -55,10 +55,25 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private var firstPoseAfterStart = false
+
     private val statusReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            val msg = intent?.getStringExtra(NavEngineService.EXTRA_STATUS_MSG) ?: return
-            tvStatus.text = msg
+            when (intent?.action) {
+                NavEngineService.ACTION_STATUS -> {
+                    val msg = intent.getStringExtra(NavEngineService.EXTRA_STATUS_MSG) ?: return
+                    tvStatus.text = msg
+                }
+                NavEngineService.ACTION_POSE -> {
+                    val lat = intent.getDoubleExtra(NavEngineService.EXTRA_LAT, Double.NaN)
+                    val lon = intent.getDoubleExtra(NavEngineService.EXTRA_LON, Double.NaN)
+                    val brng = intent.getFloatExtra(NavEngineService.EXTRA_BEARING, 0f)
+                    if (!lat.isNaN() && !lon.isNaN()) {
+                        routePreview.updateLivePose(LatLon(lat, lon), brng, recenter = firstPoseAfterStart)
+                        firstPoseAfterStart = false
+                    }
+                }
+            }
         }
     }
 
@@ -140,6 +155,7 @@ class MainActivity : AppCompatActivity() {
 
         findViewById<Button>(R.id.btnStop).setOnClickListener {
             startService(Intent(this, NavEngineService::class.java).apply { action = NavEngineService.ACTION_STOP })
+            routePreview.updateLivePose(null, 0f, recenter = false)
             tvStatus.text = "Da dung dan duong"
         }
 
@@ -315,6 +331,7 @@ class MainActivity : AppCompatActivity() {
             putExtra(NavEngineService.EXTRA_ZOOM, 16 + sbZoom.progress)
             putExtra(NavEngineService.EXTRA_DEMO, demo)
         }
+        firstPoseAfterStart = true
         ContextCompat.startForegroundService(this, i)
         tvStatus.text = if (demo) "Dang mo phong tuyen da chon -> $ip" else "Dang dan duong ngam -> $ip (tat man hinh ok)"
     }
@@ -335,14 +352,21 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStart() {
         super.onStart()
+        val filter = IntentFilter().apply {
+            addAction(NavEngineService.ACTION_STATUS)
+            addAction(NavEngineService.ACTION_POSE)
+        }
         ContextCompat.registerReceiver(
             this,
             statusReceiver,
-            IntentFilter(NavEngineService.ACTION_STATUS),
+            filter,
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
         if (NavEngineService.isRunning) {
             tvStatus.text = NavEngineService.lastStatus
+            NavEngineService.livePos?.let {
+                routePreview.updateLivePose(it, NavEngineService.liveBearing, recenter = false)
+            }
         }
     }
 

@@ -37,6 +37,7 @@ class NavEngineService : Service() {
         const val ACTION_START = "com.esp32.navmapv3.START"
         const val ACTION_STOP = "com.esp32.navmapv3.STOP"
         const val ACTION_STATUS = "com.esp32.navmapv3.STATUS"
+        const val ACTION_POSE = "com.esp32.navmapv3.POSE"
 
         const val EXTRA_IP = "ip"
         const val EXTRA_PORT = "port"
@@ -46,6 +47,11 @@ class NavEngineService : Service() {
         const val EXTRA_DEMO = "demo"
         const val EXTRA_STATUS_MSG = "status_msg"
 
+        const val EXTRA_LAT = "lat"
+        const val EXTRA_LON = "lon"
+        const val EXTRA_BEARING = "bearing"
+        const val EXTRA_SPEED_KMH = "speed_kmh"
+
         private const val CHANNEL_ID = "esp32_navmap_v3_ch"
         private const val NOTIF_ID = 3001
         private const val MAX_JPEG_BYTES = 14000
@@ -54,6 +60,10 @@ class NavEngineService : Service() {
         var isRunning = false
         @Volatile
         var lastStatus = "San sang"
+        @Volatile
+        var livePos: LatLon? = null
+        @Volatile
+        var liveBearing: Float = 0f
     }
 
     private var locationManager: LocationManager? = null
@@ -66,7 +76,7 @@ class NavEngineService : Service() {
 
     private var targetIp = "10.13.150.33"
     private var targetPort = 5050
-    private var darkNavyTheme = true
+    private var darkNavyTheme = false
     private var leadSeconds = 1.0f
     private var mapZoom = 17
     private var demoMode = false
@@ -92,7 +102,8 @@ class NavEngineService : Service() {
             gpsLocked = location.provider == LocationManager.GPS_PROVIDER || location.accuracy <= 35f
 
             if (location.hasSpeed()) {
-                currentSpeedMps = location.speed
+                // Chong nhieu GPS khi dung yen (< 2.5 km/h thi cho ve 0)
+                currentSpeedMps = if (location.speed < 0.7f) 0f else location.speed
             }
             if (location.hasBearing() && location.speed > 1.2f) {
                 currentBearing = location.bearing
@@ -123,7 +134,7 @@ class NavEngineService : Service() {
 
         targetIp = intent.getStringExtra(EXTRA_IP) ?: "10.13.150.33"
         targetPort = intent.getIntExtra(EXTRA_PORT, 5050)
-        darkNavyTheme = intent.getBooleanExtra(EXTRA_DARK_NAVY, true)
+        darkNavyTheme = intent.getBooleanExtra(EXTRA_DARK_NAVY, false)
         leadSeconds = intent.getFloatExtra(EXTRA_LEAD_SEC, 1.0f).coerceIn(0f, 2.5f)
         mapZoom = intent.getIntExtra(EXTRA_ZOOM, 17).coerceIn(16, 18)
         demoMode = intent.getBooleanExtra(EXTRA_DEMO, false)
@@ -157,7 +168,6 @@ class NavEngineService : Service() {
         if (!demoMode) {
             startGpsUpdates()
         } else if (activeRoute == null) {
-            // Chi tao tuyen demo mac dinh neu nguoi dung chua chon tuyen nao
             Thread {
                 val s = LatLon(21.0412, 105.7418)
                 val d = LatLon(21.0313, 105.7826)
@@ -169,7 +179,6 @@ class NavEngineService : Service() {
             }.start()
         }
 
-        // Tai ngam bien toc do va camera neu chua co
         val r = activeRoute
         if (r != null && RouteSession.roadMeta.speedLimits.isEmpty() && RouteSession.roadMeta.cameras.isEmpty()) {
             Thread {
@@ -238,32 +247,24 @@ class NavEngineService : Service() {
 
             var socket: Socket? = null
             var out: OutputStream? = null
+            var lastConnectTryMs = 0L
             var demoSegIdx = 0
             var demoSubFrac = 0.0
             var lastSegIdx = -1
-            var lastSentMs = 0L
+            var lastTickMs = 0L
             var sentFrames = 0
             var statMs = System.currentTimeMillis()
 
             while (running.get()) {
                 val loopStart = System.currentTimeMillis()
                 try {
-                    if (socket == null || socket.isClosed || !socket.isConnected) {
-                        broadcastStatus("Dang noi $targetIp:$targetPort ...")
-                        val s = Socket()
-                        s.tcpNoDelay = true
-                        s.connect(InetSocketAddress(targetIp, targetPort), 2500)
-                        socket = s
-                        out = s.getOutputStream()
-                        broadcastStatus("Da noi ESP32 ($targetIp)")
-                    }
-
+                    // 1. Cap nhat vi tri & cham xanh truoc (KHONG bi treo neu ESP32 dang mat ket noi)
                     val route = activeRoute
                     if (demoMode && route != null && route.points.size >= 2) {
                         val a = route.points[demoSegIdx]
                         val b = route.points[demoSegIdx + 1]
                         val segLen = GeoMath.distanceMeters(a, b).coerceAtLeast(1.0)
-                        val stepM = 5.5 // ~44 km/h o 2.2 FPS
+                        val stepM = 4.0 // ~32 km/h o 2.2 FPS (toc do xe may trong pho)
                         demoSubFrac += stepM / segLen
                         while (demoSubFrac >= 1.0 && demoSegIdx < route.points.size - 2) {
                             demoSubFrac -= 1.0
@@ -279,7 +280,7 @@ class NavEngineService : Service() {
                         val f = demoSubFrac.coerceIn(0.0, 1.0)
                         currentGpsPos = LatLon(pa.lat + (pb.lat - pa.lat) * f, pa.lon + (pb.lon - pa.lon) * f)
                         currentBearing = GeoMath.bearingDegrees(pa, pb)
-                        currentSpeedMps = 12.2f
+                        currentSpeedMps = 8.9f // ~32 km/h gia lap
                         gpsLocked = true
                     }
 
@@ -288,10 +289,11 @@ class NavEngineService : Service() {
                     val speedKmh = (speedMps * 3.6f).roundToInt()
 
                     val targetIntervalMs = if (!demoMode && speedKmh < 2) 1500L else 450L
-                    if (loopStart - lastSentMs < targetIntervalMs) {
-                        Thread.sleep(100)
+                    if (loopStart - lastTickMs < targetIntervalMs) {
+                        Thread.sleep(80)
                         continue
                     }
+                    lastTickMs = loopStart
 
                     var displayPos = rawPos
                     var displayBearing = currentBearing
@@ -310,7 +312,6 @@ class NavEngineService : Service() {
                             displayPos = advPos
                             displayBearing = advBrng
 
-                            // Tinh quang duong va thoi gian con lai toi dich (ETA)
                             val remToDestM = GeoMath.distanceAlongRoute(snap.snapped, snap.segIndex, route.points, route.points.lastIndex)
                             val frac = if (route.totalDistanceM > 10.0) (remToDestM / route.totalDistanceM).coerceIn(0.0, 1.0) else 0.0
                             val remDurSec = route.totalDurationSec * frac
@@ -336,67 +337,100 @@ class NavEngineService : Service() {
                         displayPos = GeoMath.offsetPoint(rawPos, leadMeters, currentBearing)
                     }
 
-                    // Tim bien toc do & camera phat nguoi gan nhat tu du lieu OSM (neu co)
-                    val meta = RouteSession.roadMeta
-                    val speedLimit = findNearestSpeedLimit(displayPos, streetText, meta.speedLimits)
-                    val camDist = findNearestCameraDist(displayPos, meta.cameras)
+                    // 2. Dong bo cham xanh len ban do tren dien thoai NGAY LAP TUC
+                    livePos = displayPos
+                    liveBearing = displayBearing
+                    broadcastPose(displayPos, displayBearing, speedKmh)
 
-                    renderer.render(
-                        canvas = canvas,
-                        centerPos = displayPos,
-                        bearingDeg = displayBearing,
-                        route = route,
-                        zoom = mapZoom,
-                        darkNavyTheme = darkNavyTheme,
-                        turnDistText = turnDistText,
-                        streetText = streetText,
-                        maneuverKey = maneuverKey,
-                        etaSummaryText = etaSummary,
-                        gpsLocked = gpsLocked,
-                        speedKmh = speedKmh,
-                        speedLimitKmh = speedLimit,
-                        cameraDistMeters = camDist
-                    )
+                    // 3. Thu noi ESP32 (khong chan vong lap qua lau; thu lai moi 2.5 giay neu mat ket noi)
+                    if (socket == null || socket.isClosed || !socket.isConnected) {
+                        val nowConn = System.currentTimeMillis()
+                        if (nowConn - lastConnectTryMs >= 2500L) {
+                            lastConnectTryMs = nowConn
+                            try {
+                                val s = Socket()
+                                s.tcpNoDelay = true
+                                s.connect(InetSocketAddress(targetIp, targetPort), 1200)
+                                socket = s
+                                out = s.getOutputStream()
+                                broadcastStatus("Da noi ESP32 ($targetIp)")
+                            } catch (_: Exception) {
+                                try { socket?.close() } catch (_: Exception) {}
+                                socket = null
+                                out = null
+                                val tag = if (demoMode) "Mo phong (Chua noi ESP32)" else "Mat noi ESP32 ($targetIp)"
+                                broadcastStatus("$tag | $etaSummary")
+                            }
+                        }
+                    }
 
-                    val jpegData = compressWithinLimit(outBmp, baos, 88)
-                    if (jpegData.size in 4..MAX_JPEG_BYTES) {
-                        val len = jpegData.size
-                        header[0] = 0xAA.toByte()
-                        header[1] = 0x55.toByte()
-                        header[2] = (len and 0xFF).toByte()
-                        header[3] = ((len ushr 8) and 0xFF).toByte()
+                    // 4. Neu da noi ESP32 thi ve 160x128 va gui JPEG
+                    if (out != null) {
+                        val meta = RouteSession.roadMeta
+                        val speedLimit = findNearestSpeedLimit(displayPos, streetText, meta.speedLimits)
+                        val camDist = findNearestCameraDist(displayPos, meta.cameras)
 
-                        out!!.write(header)
-                        out.write(jpegData)
-                        out.flush()
-                        lastSentMs = System.currentTimeMillis()
-                        sentFrames++
+                        renderer.render(
+                            canvas = canvas,
+                            centerPos = displayPos,
+                            bearingDeg = displayBearing,
+                            route = route,
+                            zoom = mapZoom,
+                            darkNavyTheme = darkNavyTheme,
+                            turnDistText = turnDistText,
+                            streetText = streetText,
+                            maneuverKey = maneuverKey,
+                            etaSummaryText = etaSummary,
+                            gpsLocked = gpsLocked,
+                            speedKmh = speedKmh,
+                            speedLimitKmh = speedLimit,
+                            cameraDistMeters = camDist
+                        )
 
-                        val now = System.currentTimeMillis()
-                        if (now - statMs >= 3000L) {
-                            val fps = sentFrames * 1000f / (now - statMs)
-                            val tiles = tileCache?.loadedCount ?: 0
-                            broadcastStatus(
-                                String.format(
-                                    Locale.US,
-                                    "Phat %.1f FPS | %.1f KB | Tile:%d | %s",
-                                    fps, len / 1024f, tiles, etaSummary.ifEmpty { if (gpsLocked) "GPS OK" else "Cho GPS" }
-                                )
-                            )
-                            sentFrames = 0
-                            statMs = now
+                        val jpegData = compressWithinLimit(outBmp, baos, 88)
+                        if (jpegData.size in 4..MAX_JPEG_BYTES) {
+                            val len = jpegData.size
+                            header[0] = 0xAA.toByte()
+                            header[1] = 0x55.toByte()
+                            header[2] = (len and 0xFF).toByte()
+                            header[3] = ((len ushr 8) and 0xFF).toByte()
+
+                            try {
+                                out!!.write(header)
+                                out.write(jpegData)
+                                out.flush()
+                                sentFrames++
+
+                                val now = System.currentTimeMillis()
+                                if (now - statMs >= 3000L) {
+                                    val fps = sentFrames * 1000f / (now - statMs)
+                                    val modeTag = if (demoMode) "Demo 32km/h" else "${speedKmh}km/h"
+                                    broadcastStatus(
+                                        String.format(
+                                            Locale.US,
+                                            "ESP32 %.1f FPS | %s | %s",
+                                            fps, modeTag, etaSummary.ifEmpty { if (gpsLocked) "GPS OK" else "Cho GPS" }
+                                        )
+                                    )
+                                    sentFrames = 0
+                                    statMs = now
+                                }
+                            } catch (_: Exception) {
+                                try { socket?.close() } catch (_: Exception) {}
+                                socket = null
+                                out = null
+                                broadcastStatus("Mat noi ESP32 ($targetIp). Thu lai...")
+                            }
                         }
                     }
 
                     val elapsed = System.currentTimeMillis() - loopStart
-                    val sleepMs = (targetIntervalMs - elapsed).coerceIn(50L, 1000L)
+                    val sleepMs = (targetIntervalMs - elapsed).coerceIn(40L, 1000L)
                     Thread.sleep(sleepMs)
-                } catch (e: Exception) {
-                    try { socket?.close() } catch (_: Exception) {}
-                    socket = null
-                    out = null
-                    broadcastStatus("Mat noi ESP32 ($targetIp:$targetPort). Thu lai...")
-                    try { Thread.sleep(1500) } catch (_: InterruptedException) { break }
+                } catch (_: InterruptedException) {
+                    break
+                } catch (_: Exception) {
+                    try { Thread.sleep(300) } catch (_: InterruptedException) { break }
                 }
             }
 
@@ -449,6 +483,7 @@ class NavEngineService : Service() {
     private fun stopNav() {
         running.set(false)
         isRunning = false
+        livePos = null
         workerThread?.interrupt()
         workerThread = null
         try { locationManager?.removeUpdates(locationListener) } catch (_: Exception) {}
@@ -477,6 +512,17 @@ class NavEngineService : Service() {
         val i = Intent(ACTION_STATUS).apply {
             setPackage(packageName)
             putExtra(EXTRA_STATUS_MSG, msg)
+        }
+        sendBroadcast(i)
+    }
+
+    private fun broadcastPose(pos: LatLon, bearingDeg: Float, speedKmh: Int) {
+        val i = Intent(ACTION_POSE).apply {
+            setPackage(packageName)
+            putExtra(EXTRA_LAT, pos.lat)
+            putExtra(EXTRA_LON, pos.lon)
+            putExtra(EXTRA_BEARING, bearingDeg)
+            putExtra(EXTRA_SPEED_KMH, speedKmh)
         }
         sendBroadcast(i)
     }
