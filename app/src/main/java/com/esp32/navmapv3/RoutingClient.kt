@@ -183,7 +183,8 @@ object RoutingClient {
             for (r in 0 until routesArr.length()) {
                 val routeObj = routesArr.getJSONObject(r)
                 val totalDist = routeObj.optDouble("distance", 0.0)
-                val totalDur = routeObj.optDouble("duration", 0.0)
+                val rawDur = routeObj.optDouble("duration", 0.0)
+                val totalDur = max(rawDur * 1.45, totalDist / 5.5)
                 val coords = routeObj.getJSONObject("geometry").getJSONArray("coordinates")
                 val points = ArrayList<LatLon>(coords.length())
                 for (i in 0 until coords.length()) {

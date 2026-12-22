@@ -257,6 +257,9 @@ object GeoMath {
 
     fun shortenStreetForHud(input: String): String {
         val t = input.trim()
+        if (t.equals("Duong phia truoc", ignoreCase = true) || t.equals("Đường phía trước", ignoreCase = true)) {
+            return "Di thang"
+        }
         return t.replace(Regex("^(Đường|Duong|Phố|Pho)\\s+", RegexOption.IGNORE_CASE), "")
             .ifEmpty { t }
     }

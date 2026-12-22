@@ -82,7 +82,7 @@ class MainActivity : AppCompatActivity() {
         etIp.setText(prefs.getString("ip", "10.13.150.33"))
         etPort.setText(prefs.getInt("port", 5050).toString())
         etDest.setText(prefs.getString("dest", ""))
-        rgTheme.check(if (prefs.getBoolean("dark_navy", true)) R.id.rbNavy else R.id.rbDay)
+        rgTheme.check(if (prefs.getBoolean("dark_navy", false)) R.id.rbNavy else R.id.rbDay)
 
         val savedLead = prefs.getInt("lead_prog", 10).coerceIn(0, 20)
         sbLead.progress = savedLead

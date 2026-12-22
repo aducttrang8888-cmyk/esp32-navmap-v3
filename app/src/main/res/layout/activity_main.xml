@@ -160,7 +160,6 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:checked="true"
                 android:text="Toi xanh Navy"
                 android:textSize="13sp" />
 
@@ -169,7 +168,8 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:text="Sang (Ra nang)"
+                android:checked="true"
+                android:text="Sang (Giong GG Map)"
                 android:textSize="13sp" />
         </RadioGroup>
 

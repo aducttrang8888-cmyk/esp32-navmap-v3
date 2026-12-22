@@ -9,7 +9,7 @@ import java.util.Collections
 import java.util.concurrent.Executors
 
 class TileCacheManager(private val onTileLoaded: (() -> Unit)? = null) {
-    private val cache = object : LruCache<String, Bitmap>(72) {}
+    private val cache = object : LruCache<String, Bitmap>(96) {}
     private val inFlight = Collections.synchronizedSet(HashSet<String>())
     private val executor = Executors.newFixedThreadPool(4)
 
@@ -17,26 +17,21 @@ class TileCacheManager(private val onTileLoaded: (() -> Unit)? = null) {
     var loadedCount: Int = 0
         private set
 
-    fun getTile(z: Int, x: Int, y: Int, darkStyle: Boolean): Bitmap? {
+    fun getTile(z: Int, x: Int, y: Int, darkStyle: Boolean = false): Bitmap? {
         val maxTile = 1 shl z
         if (y < 0 || y >= maxTile) return null
         val wrappedX = ((x % maxTile) + maxTile) % maxTile
-        val prefix = if (darkStyle) "d" else "l"
-        val key = "$prefix/$z/$wrappedX/$y"
+        val key = "$z/$wrappedX/$y"
 
         cache.get(key)?.let { if (!it.isRecycled) return it }
 
         if (inFlight.add(key)) {
             executor.execute {
                 try {
-                    val sub = arrayOf("a", "b", "c")[(wrappedX + y) % 3]
-                    val primaryUrl = if (darkStyle) {
-                        "https://$sub.basemaps.cartocdn.com/dark_all/$z/$wrappedX/$y.png"
-                    } else {
-                        "https://$sub.basemaps.cartocdn.com/rastertiles/voyager/$z/$wrappedX/$y.png"
-                    }
-                    val bmp = downloadBitmap(primaryUrl)
-                        ?: downloadBitmap("https://tile.openstreetmap.org/$z/$wrappedX/$y.png")
+                    val bmp =
+                        downloadBitmap("https://tile.openstreetmap.org/$z/$wrappedX/$y.png")
+                            ?: downloadBitmap("https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/$z/$y/$wrappedX")
+                            ?: downloadBitmap("https://a.tile.openstreetmap.fr/osmfr/$z/$wrappedX/$y.png")
                     if (bmp != null) {
                         cache.put(key, bmp)
                         loadedCount++
@@ -55,11 +50,14 @@ class TileCacheManager(private val onTileLoaded: (() -> Unit)? = null) {
         var conn: HttpURLConnection? = null
         return try {
             conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 5500
-                readTimeout = 5500
-                setRequestProperty("User-Agent", "ESP32NavMapV3/3.0 (DIY-Embedded-Student)")
+                connectTimeout = 6000
+                readTimeout = 6000
+                setRequestProperty("User-Agent", "ESP32NavMapV3/3.1 (Android; Contact: diy-navmap-student)")
+                setRequestProperty("Accept", "image/png,image/jpeg,image/*")
             }
             if (conn.responseCode != 200) return null
+            val contentType = conn.contentType.orEmpty().lowercase()
+            if (contentType.isNotEmpty() && !contentType.startsWith("image/")) return null
             conn.inputStream.use { BitmapFactory.decodeStream(it) }
         } catch (_: Exception) {
             null

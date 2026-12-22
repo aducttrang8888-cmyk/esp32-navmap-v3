@@ -16,33 +16,44 @@ class NavRenderer(private val tileCache: TileCacheManager) {
         const val ARROW_Y = 68f
     }
 
-    // Bo loc nang sang & pha xanh Navy cho CartoDB dark_all de man ST7735 thay ro tung con duong (khong bi den kit)
+    // Chuyen ban do sang OSM sang tong Toi xanh Navy de nhin ban dem (khong phu thuoc Carto)
     private val navyTilePaint = Paint(Paint.FILTER_BITMAP_FLAG).apply {
         val cm = ColorMatrix(
             floatArrayOf(
-                2.05f, 0f, 0f, 0f, 8f,
-                0f, 2.20f, 0f, 0f, 18f,
-                0f, 0f, 2.45f, 0f, 38f,
+                -0.82f, 0f, 0f, 0f, 220f,
+                0f, -0.78f, 0f, 0f, 228f,
+                0f, 0f, -0.68f, 0f, 238f,
                 0f, 0f, 0f, 1f, 0f
             )
         )
         colorFilter = ColorMatrixColorFilter(cm)
     }
 
-    private val dayTilePaint = Paint(Paint.FILTER_BITMAP_FLAG)
+    // Tang nhe tuong phan ban do sang OSM de nhin ro duong nho & ten duong tren ST7735
+    private val dayTilePaint = Paint(Paint.FILTER_BITMAP_FLAG).apply {
+        val cm = ColorMatrix(
+            floatArrayOf(
+                1.08f, 0f, 0f, 0f, -10f,
+                0f, 1.08f, 0f, 0f, -10f,
+                0f, 0f, 1.08f, 0f, -10f,
+                0f, 0f, 0f, 1f, 0f
+            )
+        )
+        colorFilter = ColorMatrixColorFilter(cm)
+    }
 
     private val routeGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.rgb(13, 71, 161)
         style = Paint.Style.STROKE
-        strokeWidth = 7f
+        strokeWidth = 7.5f
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
 
     private val routeCorePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.rgb(41, 182, 246)
+        color = Color.rgb(33, 150, 243)
         style = Paint.Style.STROKE
-        strokeWidth = 3.8f
+        strokeWidth = 4.2f
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
@@ -60,7 +71,7 @@ class NavRenderer(private val tileCache: TileCacheManager) {
     private val arrowBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.rgb(21, 101, 192)
         style = Paint.Style.STROKE
-        strokeWidth = 1.5f
+        strokeWidth = 1.6f
     }
 
     private val arrowFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -69,12 +80,12 @@ class NavRenderer(private val tileCache: TileCacheManager) {
     }
 
     private val topPillBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(215, 12, 18, 28)
+        color = Color.argb(230, 14, 22, 34)
         style = Paint.Style.FILL
     }
 
     private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.rgb(68, 86, 106)
+        color = Color.rgb(74, 92, 114)
         style = Paint.Style.STROKE
         strokeWidth = 1f
     }
@@ -90,7 +101,6 @@ class NavRenderer(private val tileCache: TileCacheManager) {
         style = Paint.Style.FILL
     }
 
-    // Bien gioi han toc do (vong do, nen trang, so den)
     private val limitFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
         style = Paint.Style.FILL
@@ -107,7 +117,6 @@ class NavRenderer(private val tileCache: TileCacheManager) {
         textAlign = Paint.Align.CENTER
     }
 
-    // Vong tron xanh toc do thuc te (giong G Navigation)
     private val speedBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.rgb(25, 118, 210)
         style = Paint.Style.FILL
@@ -119,12 +128,11 @@ class NavRenderer(private val tileCache: TileCacheManager) {
         textAlign = Paint.Align.CENTER
     }
     private val speedUnitPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.rgb(200, 230, 255)
+        color = Color.rgb(210, 235, 255)
         textSize = 6.2f
         textAlign = Paint.Align.CENTER
     }
 
-    // Canh bao camera phat nguoi ben phai
     private val camBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.rgb(211, 47, 47)
         style = Paint.Style.FILL
@@ -140,7 +148,6 @@ class NavRenderer(private val tileCache: TileCacheManager) {
         textAlign = Paint.Align.CENTER
     }
 
-    // Thanh chi dan duoi day (y = 96..128)
     private val bottomBarBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.rgb(16, 20, 26)
         style = Paint.Style.FILL
@@ -187,7 +194,7 @@ class NavRenderer(private val tileCache: TileCacheManager) {
         speedLimitKmh: Int?,
         cameraDistMeters: Int?
     ) {
-        canvas.drawColor(if (darkNavyTheme) Color.rgb(20, 36, 59) else Color.rgb(232, 236, 240))
+        canvas.drawColor(if (darkNavyTheme) Color.rgb(20, 36, 59) else Color.rgb(238, 240, 242))
 
         // 1. VUNG BAN DO NGANG (160 x 96)
         canvas.save()
@@ -205,7 +212,7 @@ class NavRenderer(private val tileCache: TileCacheManager) {
             for (dy in -1..1) {
                 val tx = centerTileX + dx
                 val ty = centerTileY + dy
-                val tileBmp = tileCache.getTile(zoom, tx, ty, darkStyle = darkNavyTheme)
+                val tileBmp = tileCache.getTile(zoom, tx, ty)
                 if (tileBmp != null && !tileBmp.isRecycled) {
                     val drawX = (tx * 256.0 - cx).toFloat()
                     val drawY = (ty * 256.0 - cy).toFloat()
@@ -262,7 +269,7 @@ class NavRenderer(private val tileCache: TileCacheManager) {
         }
         canvas.drawPath(arrowPath, arrowFillPaint)
 
-        // 3. THANH DINH: THOI GIAN & KM UOC TINH + GIO + CHAM GPS (GIONG G NAV)
+        // 3. THANH DINH: THOI GIAN & KM UOC TINH + GIO + CHAM GPS
         val topText = if (etaSummaryText.isNotEmpty()) {
             "$etaSummaryText  ${timeFmt.format(Date())}"
         } else {
@@ -298,7 +305,6 @@ class NavRenderer(private val tileCache: TileCacheManager) {
             canvas.drawCircle(camX, camY, 10.5f, camBgPaint)
             canvas.drawCircle(camX, camY, 9.5f, limitFillPaint)
             canvas.drawCircle(camX, camY, 7.2f, camBgPaint)
-            // Hinh ong kinh camera don gian
             canvas.drawRoundRect(RectF(camX - 4.5f, camY - 3f, camX + 4.5f, camY + 3f), 1.5f, 1.5f, camLensPaint)
             canvas.drawCircle(camX, camY, 1.6f, camBgPaint)
 
